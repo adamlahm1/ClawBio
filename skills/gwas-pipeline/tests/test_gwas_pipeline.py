@@ -216,3 +216,41 @@ class TestDemoPipeline:
         ref_top_ids = {r.snp_id for r in ref_top}
         overlap = our_top_ids & ref_top_ids
         assert len(overlap) >= 3, f"Top-5 overlap: {overlap}"
+
+
+# ---------------------------------------------------------------------------
+# CLI — REGENIE block sizes
+# ---------------------------------------------------------------------------
+class TestBlockSizeFlags:
+    def _run_main(self, monkeypatch, tmp_path, *extra):
+        import gwas_pipeline
+
+        seen: dict = {}
+
+        def fake_run_pipeline(**kwargs):
+            seen.update(kwargs)
+            return {"total_variants": 0, "lambda_gc": 1.0, "gws_hits": 0}
+
+        monkeypatch.setattr(gwas_pipeline, "run_pipeline", fake_run_pipeline)
+        monkeypatch.setattr(sys, "argv", ["gwas_pipeline.py", "--demo", "--output", str(tmp_path), *extra])
+        gwas_pipeline.main()
+        return seen
+
+    def test_defaults_unchanged(self, monkeypatch, tmp_path):
+        seen = self._run_main(monkeypatch, tmp_path)
+        assert (seen["step1_bsize"], seen["step2_bsize"]) == (100, 200)
+
+    def test_custom_block_sizes_reach_pipeline(self, monkeypatch, tmp_path):
+        seen = self._run_main(monkeypatch, tmp_path, "--step1-bsize", "1000", "--step2-bsize", "400")
+        assert (seen["step1_bsize"], seen["step2_bsize"]) == (1000, 400)
+
+    @pytest.mark.parametrize("bad", ["0", "-5"])
+    def test_non_positive_block_size_rejected(self, monkeypatch, tmp_path, bad):
+        with pytest.raises(SystemExit):
+            self._run_main(monkeypatch, tmp_path, "--step1-bsize", bad)
+
+    def test_flags_allowed_through_clawbio_run(self):
+        from clawbio.cli import SKILLS
+
+        allowed = SKILLS["gwas-pipe"]["allowed_extra_flags"]
+        assert {"--step1-bsize", "--step2-bsize"} <= allowed

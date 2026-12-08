@@ -711,6 +711,13 @@ def run_pipeline(
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
+def _positive_int(value: str) -> int:
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError(f"must be a positive integer, got {value}")
+    return number
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="GWAS Pipeline — PLINK2 QC + REGENIE association")
     parser.add_argument("--bed", type=str, help="PLINK BED prefix (without .bed extension)")
@@ -725,6 +732,13 @@ def main() -> None:
     parser.add_argument("--mind", type=float, default=0.02, help="Sample missingness threshold")
     parser.add_argument("--maf", type=float, default=0.01, help="Minor allele frequency threshold")
     parser.add_argument("--hwe", type=float, default=1e-6, help="HWE p-value threshold")
+    parser.add_argument(
+        "--step1-bsize", type=_positive_int, default=100,
+        help="REGENIE Step 1 block size (default 100). Step 1 memory grows with the number "
+             "of blocks, so large cohorts may need a larger block size, e.g. 1000",
+    )
+    parser.add_argument("--step2-bsize", type=_positive_int, default=200,
+                        help="REGENIE Step 2 block size (default 200)")
 
     args = parser.parse_args()
 
@@ -767,6 +781,8 @@ def main() -> None:
         trait_name=trait_name,
         output_dir=output_dir,
         qc_params=qc_params,
+        step1_bsize=args.step1_bsize,
+        step2_bsize=args.step2_bsize,
         demo=args.demo,
     )
 
