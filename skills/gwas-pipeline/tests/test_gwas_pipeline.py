@@ -16,6 +16,8 @@ import sys
 from pathlib import Path
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SKILL_DIR))
@@ -56,6 +58,49 @@ class TestRegenieParser:
             assert isinstance(r.se, float)
             assert isinstance(r.log10p, float)
             assert r.log10p > 0
+
+    def test_parse_bed_layout_without_info_column(self, tmp_path):
+        """REGENIE writes no INFO column for BED input (BGEN/PGEN only)."""
+        ref_file = SKILL_DIR / "example_data" / "test_bin_out_firth_Y1.regenie"
+        bed_style = tmp_path / "bed_input_Y1.regenie"
+        lines = ref_file.read_text().splitlines()
+        info = lines[0].split().index("INFO")
+        bed_style.write_text(
+            "\n".join(" ".join(p for i, p in enumerate(line.split()) if i != info) for line in lines) + "\n"
+        )
+        bgen_results = parse_regenie_output(ref_file)
+        bed_results = parse_regenie_output(bed_style)
+        assert len(bed_results) == 1000
+        assert bed_results == bgen_results
+
+    def test_parse_skips_comment_lines(self, tmp_path):
+        f = tmp_path / "out.regenie"
+        f.write_text(
+            "##REGENIE v4.1\n"
+            "CHROM GENPOS ID ALLELE0 ALLELE1 A1FREQ N TEST BETA SE CHISQ LOG10P EXTRA\n"
+            "1 10 rs1 A G 0.25 500 ADD 0.1 0.05 4.0 1.3 NA\n"
+        )
+        (r,) = parse_regenie_output(f)
+        assert (r.snp_id, r.pos, r.n, r.chisq, r.log10p) == ("rs1", 10, 500, 4.0, 1.3)
+
+    @settings(max_examples=50, deadline=None)
+    @given(include_info=st.booleans(), order=st.permutations(range(12)))
+    def test_parse_by_header_any_column_layout(self, tmp_path_factory, include_info, order):
+        """Whatever the column order, and with or without INFO, the parsed values are the same."""
+        names = ["CHROM", "GENPOS", "ID", "ALLELE0", "ALLELE1", "A1FREQ",
+                 "N", "TEST", "BETA", "SE", "CHISQ", "LOG10P"]
+        row = ["2", "1234", "rs9", "C", "T", "0.4", "321", "ADD", "-0.2", "0.07", "8.16", "2.37"]
+        cols = [names[i] for i in order]
+        vals = [row[i] for i in order]
+        if include_info:
+            cols.insert(6, "INFO")
+            vals.insert(6, "0.98")
+        f = tmp_path_factory.mktemp("layout") / "out.regenie"
+        f.write_text(" ".join(cols) + "\n" + " ".join(vals) + "\n")
+        assert parse_regenie_output(f) == [GWASResult(
+            chrom="2", pos=1234, snp_id="rs9", allele0="C", allele1="T", a1freq=0.4,
+            n=321, beta=-0.2, se=0.07, chisq=8.16, log10p=2.37,
+        )]
 
     def test_pvalue_conversion(self):
         r = GWASResult(
@@ -166,6 +211,23 @@ class TestDemoPipeline:
         assert (tmp_path / "figures" / "manhattan.png").exists()
         assert (tmp_path / "figures" / "qq_plot.png").exists()
         assert (tmp_path / "reproducibility" / "commands.sh").exists()
+
+    def test_bed_input_without_bgen(self, tmp_path):
+        """Step 2 on PLINK BED input (no BGEN) must still yield every variant."""
+        data_dir = SKILL_DIR / "example_data"
+        summary = run_pipeline(
+            bed_prefix=data_dir / "example",
+            bgen_file=None,
+            pheno_file=data_dir / "phenotype_bin.txt",
+            covar_file=data_dir / "covariates.txt",
+            trait_type="bt",
+            trait_name="Y1",
+            output_dir=tmp_path,
+            qc_params=QCParams(),
+        )
+        assert summary["total_variants"] == 1000
+        assert 0.8 < summary["lambda_gc"] < 1.5
+        assert (tmp_path / "figures" / "manhattan.png").exists()
 
     def test_demo_report_content(self, tmp_path):
         data_dir = SKILL_DIR / "example_data"
