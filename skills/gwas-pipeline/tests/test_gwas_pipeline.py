@@ -216,3 +216,49 @@ class TestDemoPipeline:
         ref_top_ids = {r.snp_id for r in ref_top}
         overlap = our_top_ids & ref_top_ids
         assert len(overlap) >= 3, f"Top-5 overlap: {overlap}"
+
+
+# ---------------------------------------------------------------------------
+# CLI — per-command timeout
+# ---------------------------------------------------------------------------
+class TestCmdTimeout:
+    def _run_main(self, monkeypatch, tmp_path, *extra):
+        import gwas_pipeline
+
+        monkeypatch.setattr(gwas_pipeline, "CMD_TIMEOUT_SECONDS", gwas_pipeline.CMD_TIMEOUT_SECONDS)
+        monkeypatch.setattr(
+            gwas_pipeline, "run_pipeline",
+            lambda **kwargs: {"total_variants": 0, "lambda_gc": 1.0, "gws_hits": 0},
+        )
+        monkeypatch.setattr(sys, "argv", ["gwas_pipeline.py", "--demo", "--output", str(tmp_path), *extra])
+        gwas_pipeline.main()
+        return gwas_pipeline.CMD_TIMEOUT_SECONDS
+
+    def test_default_is_600_seconds(self, monkeypatch, tmp_path):
+        assert self._run_main(monkeypatch, tmp_path) == 600
+
+    def test_custom_timeout(self, monkeypatch, tmp_path):
+        assert self._run_main(monkeypatch, tmp_path, "--cmd-timeout", "3600") == 3600
+
+    def test_zero_means_no_limit(self, monkeypatch, tmp_path):
+        assert self._run_main(monkeypatch, tmp_path, "--cmd-timeout", "0") is None
+
+    def test_negative_timeout_rejected(self, monkeypatch, tmp_path):
+        with pytest.raises(SystemExit):
+            self._run_main(monkeypatch, tmp_path, "--cmd-timeout", "-1")
+
+    def test_timeout_stops_with_clear_error(self, monkeypatch, tmp_path, capsys):
+        import gwas_pipeline
+
+        monkeypatch.setattr(gwas_pipeline, "CMD_TIMEOUT_SECONDS", 0.2)
+        with pytest.raises(SystemExit) as exc:
+            gwas_pipeline._run_cmd([sys.executable, "-c", "import time; time.sleep(5)"],
+                                   cwd=tmp_path, log=[], label="slow-step")
+        assert exc.value.code == 1
+        err = capsys.readouterr().err
+        assert "slow-step" in err and "--cmd-timeout" in err
+
+    def test_flag_allowed_through_clawbio_run(self):
+        from clawbio.cli import SKILLS
+
+        assert "--cmd-timeout" in SKILLS["gwas-pipe"]["allowed_extra_flags"]

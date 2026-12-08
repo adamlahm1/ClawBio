@@ -1254,6 +1254,7 @@ SKILLS = {
             "--bed", "--bgen", "--pheno", "--covar",
             "--trait-type", "--trait",
             "--geno", "--mind", "--maf", "--hwe",
+            "--cmd-timeout",
         },
         "no_input_required": True,
         "accepts_genotypes": False,

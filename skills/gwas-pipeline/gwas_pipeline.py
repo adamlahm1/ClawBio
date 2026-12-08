@@ -79,12 +79,26 @@ def _require_binaries() -> tuple[str, str]:
     return plink2, regenie
 
 
+# Seconds each PLINK2/REGENIE command may run; None means no limit. main() sets it from --cmd-timeout.
+CMD_TIMEOUT_SECONDS: float | None = 600
+
+
 def _run_cmd(cmd: list[str], cwd: Path, log: list[str], label: str) -> subprocess.CompletedProcess:
     """Run a subprocess command, log it, and handle errors."""
     cmd_str = " ".join(str(c) for c in cmd)
     log.append(cmd_str)
     print(f"  [{label}] {cmd_str}")
-    result = subprocess.run(cmd, capture_output=True, text=True, cwd=str(cwd), timeout=600)
+    try:
+        result = subprocess.run(
+            cmd, capture_output=True, text=True, cwd=str(cwd), timeout=CMD_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        print(
+            f"ERROR: {label} did not finish within {CMD_TIMEOUT_SECONDS} s. "
+            "Rerun with a larger --cmd-timeout (0 = no limit).",
+            file=sys.stderr,
+        )
+        sys.exit(1)
     if result.returncode != 0:
         print(f"  WARNING: {label} exited with code {result.returncode}", file=sys.stderr)
         if result.stderr:
@@ -711,6 +725,13 @@ def run_pipeline(
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
+def _non_negative_int(value: str) -> int:
+    number = int(value)
+    if number < 0:
+        raise argparse.ArgumentTypeError(f"must be 0 or a positive integer, got {value}")
+    return number
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="GWAS Pipeline — PLINK2 QC + REGENIE association")
     parser.add_argument("--bed", type=str, help="PLINK BED prefix (without .bed extension)")
@@ -725,8 +746,16 @@ def main() -> None:
     parser.add_argument("--mind", type=float, default=0.02, help="Sample missingness threshold")
     parser.add_argument("--maf", type=float, default=0.01, help="Minor allele frequency threshold")
     parser.add_argument("--hwe", type=float, default=1e-6, help="HWE p-value threshold")
+    parser.add_argument(
+        "--cmd-timeout", type=_non_negative_int, default=600,
+        help="Seconds each PLINK2/REGENIE command may run (default 600; 0 = no limit). "
+             "REGENIE Step 1 on cohort-scale data can take longer than 10 minutes",
+    )
 
     args = parser.parse_args()
+
+    global CMD_TIMEOUT_SECONDS
+    CMD_TIMEOUT_SECONDS = args.cmd_timeout or None
 
     if not args.output:
         parser.error("--output is required")
